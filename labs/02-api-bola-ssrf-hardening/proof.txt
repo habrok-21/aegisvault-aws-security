@@ -1,0 +1,25 @@
+=== PROOF LAB 2: ZERO-TRUST API (BOLA/IDOR & WAF) ===
+
+[1. BEFORE FIX - VULNERABLE MODE] Alice accessing her own order (ORD-101):
+HTTP/2 200 
+{"mode": "VULNERABLE (No Object Ownership Check)", "caller": "alice", "secret_loaded": true, "order": {"amount": "120", "item": "Hardware Security Key", "order_id": "ORD-101", "owner_id": "alice"}}
+
+[2. BEFORE FIX - EXPLOIT] Alice stealing Bob's private order (ORD-202) via BOLA:
+HTTP/2 200 
+{"mode": "VULNERABLE (No Object Ownership Check)", "caller": "alice", "secret_loaded": true, "order": {"amount": "4500", "order_id": "ORD-202", "item": "Enterprise HSM Module", "owner_id": "bob"}}
+
+[3. AFTER FIX - HARDENED MODE] Alice accessing her own order (ORD-101) (Expected: 200 OK):
+HTTP/2 200 
+{"mode": "HARDENED (Zero-Trust Object Auth Enforced)", "caller": "alice", "secret_loaded": true, "order": {"amount": "120", "item": "Hardware Security Key", "order_id": "ORD-101", "owner_id": "alice"}}
+
+[4. AFTER FIX - ATTACK BLOCKED] Alice trying to steal Bob's order (ORD-202) (Expected: 403 Forbidden):
+HTTP/2 403 
+{"error": "Forbidden: BOLA/IDOR blocked by object-level authorization policy", "caller": "alice", "requested_order": "ORD-202"}
+
+[5. WAF EDGE PROTECTION VERIFIED] Active Web ACL protecting API Gateway:
+{
+    "Name": "aegisvault-api-waf",
+    "Rules": [
+        "RateLimitBurstProtection"
+    ]
+}

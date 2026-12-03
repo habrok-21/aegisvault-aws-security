@@ -1,0 +1,47 @@
+=== PROOF LAB 4: POSTURE & CONFIGURATION DRIFT SCAN ===
+
+[1. BASELINE SCAN] All 8 Security Controls Compliant:
+=== AEGISVAULT CONTINUOUS POSTURE & DRIFT SCANNER (ap-south-1) ===
+
+[PASS] CSPM-01 - KMS Automatic Key Rotation: KeyRotationEnabled=True
+[PASS] CSPM-02 - KMS Key Admin Decrypt Separation: ExplicitDenyPresent=True
+[PASS] CSPM-03 - S3 Audit Vault Block Public Access: Config={'BlockPublicAcls': True, 'IgnorePublicAcls': True, 'BlockPublicPolicy': True, 'RestrictPublicBuckets': True}
+[PASS] CSPM-04 - S3 Audit Vault Versioning: VersioningEnabled=True
+[PASS] CSPM-05 - DynamoDB CMK Encryption: SSEType=KMS, Status=ENABLED
+[PASS] CSPM-06 - API Gateway WAFv2 Protection: WafDeployed=True
+[PASS] CSPM-07 - CloudTrail Control-Plane Logging: IsLogging=True
+[PASS] CSPM-08 - EventBridge Automated IR Rule: RuleEnabled=True
+
+Summary: 8/8 controls compliant.
+
+[2. SIMULATE MANUAL DRIFT] Disabling S3 BlockPublicAcls in live environment...
+
+[3. DRIFT DETECTED] Re-running Posture Scanner (Expected: CSPM-03 FAIL):
+=== AEGISVAULT CONTINUOUS POSTURE & DRIFT SCANNER (ap-south-1) ===
+
+[PASS] CSPM-01 - KMS Automatic Key Rotation: KeyRotationEnabled=True
+[PASS] CSPM-02 - KMS Key Admin Decrypt Separation: ExplicitDenyPresent=True
+[FAIL] CSPM-03 - S3 Audit Vault Block Public Access: Config={'BlockPublicAcls': False, 'IgnorePublicAcls': True, 'BlockPublicPolicy': True, 'RestrictPublicBuckets': True}
+[PASS] CSPM-04 - S3 Audit Vault Versioning: VersioningEnabled=True
+[PASS] CSPM-05 - DynamoDB CMK Encryption: SSEType=KMS, Status=ENABLED
+[PASS] CSPM-06 - API Gateway WAFv2 Protection: WafDeployed=True
+[PASS] CSPM-07 - CloudTrail Control-Plane Logging: IsLogging=True
+[PASS] CSPM-08 - EventBridge Automated IR Rule: RuleEnabled=True
+
+Summary: 7/8 controls compliant.
+
+[4. TERRAFORM REMEDIATION] Restoring desired IaC state...
+
+[5. POST-REMEDIATION VERIFICATION] Re-running Posture Scanner (Expected: 8/8 PASS):
+=== AEGISVAULT CONTINUOUS POSTURE & DRIFT SCANNER (ap-south-1) ===
+
+[PASS] CSPM-01 - KMS Automatic Key Rotation: KeyRotationEnabled=True
+[PASS] CSPM-02 - KMS Key Admin Decrypt Separation: ExplicitDenyPresent=True
+[PASS] CSPM-03 - S3 Audit Vault Block Public Access: Config={'BlockPublicAcls': True, 'IgnorePublicAcls': True, 'BlockPublicPolicy': True, 'RestrictPublicBuckets': True}
+[PASS] CSPM-04 - S3 Audit Vault Versioning: VersioningEnabled=True
+[PASS] CSPM-05 - DynamoDB CMK Encryption: SSEType=KMS, Status=ENABLED
+[PASS] CSPM-06 - API Gateway WAFv2 Protection: WafDeployed=True
+[PASS] CSPM-07 - CloudTrail Control-Plane Logging: IsLogging=True
+[PASS] CSPM-08 - EventBridge Automated IR Rule: RuleEnabled=True
+
+Summary: 8/8 controls compliant.

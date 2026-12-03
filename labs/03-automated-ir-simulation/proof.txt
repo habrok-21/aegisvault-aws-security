@@ -1,0 +1,20 @@
+=== PROOF LAB 3: AUTOMATED INCIDENT RESPONSE & QUARANTINE ===
+
+[1. FORENSIC INCIDENT REPORT] Captured by IR Lambda:
+{
+  "incident_id": "INC-20261203-063608",
+  "severity": "HIGH",
+  "trigger_event": "AttachRolePolicy",
+  "event_time": "2026-12-03T06:36:07.151559+00:00",
+  "source_ip": "198.51.100.42",
+  "compromised_principal": "arn:aws:sts::123456789012:assumed-role/aegisvault-compromised-test-role/CompromisedSession",
+  "containment_action": "Attached AegisVaultQuarantineDenyAll inline policy to aegisvault-compromised-test-role",
+  "status": "CONTAINED"
+}
+
+[2. AFTER QUARANTINE] Compromised Role Attempting S3 Access with Active Token (Expected: AccessDenied):
+
+aws: [ERROR]: An error occurred (AccessDenied) when calling the ListBuckets operation: User: arn:aws:sts::123456789012:assumed-role/aegisvault-compromised-test-role/CompromisedSession is not authorized to perform: s3:ListAllMyBuckets with an explicit deny in an identity-based policy
+
+[3. FORENSIC VAULT] Incident Report Preserved in KMS-Encrypted S3:
+2026-12-03 12:06:09        447 INC-20261203-063608.json

@@ -1,0 +1,15 @@
+=== PROOF LAB 1: KMS SEPARATION OF DUTIES ===
+
+[TEST 1] Workload Role Encrypting Sensitive Payload (Expected: SUCCESS):
+Encrypted Ciphertext generated successfully (length: 236 chars)
+
+[TEST 2] Compromised KMS Admin Trying to Encrypt/Decrypt Data (Expected: AccessDeniedException):
+
+aws: [ERROR]: An error occurred (AccessDeniedException) when calling the Encrypt operation: User: arn:aws:sts::123456789012:assumed-role/aegisvault-kms-admin-role/KmsAdminAttack is not authorized to perform: kms:Encrypt on resource: arn:aws:kms:ap-south-1:123456789012:key/d3fac775-a077-41bd-9fdb-563de14bc4e6 with an explicit deny in a resource-based policy
+
+[TEST 3] KMS Admin Viewing Key Metadata (Expected: SUCCESS):
+{
+    "KeyId": "d3fac775-a077-41bd-9fdb-563de14bc4e6",
+    "KeyState": "Enabled",
+    "Enabled": true
+}
