@@ -115,6 +115,10 @@ resource "aws_lambda_function" "orders_api" {
 
 # 4. API Gateway REST API + Edge WAFv2
 resource "aws_api_gateway_rest_api" "api" {
+  endpoint_configuration {
+    types = ["REGIONAL"]
+  }
+
   name = "${var.project_prefix}-zero-trust-api"
 }
 
