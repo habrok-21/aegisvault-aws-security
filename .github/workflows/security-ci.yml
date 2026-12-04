@@ -27,13 +27,17 @@ jobs:
           terraform init -backend=false
           terraform validate
 
-      # soft_fail: false → CI is now BLOCKING. Known findings live in the
-      # committed baseline; any NEW finding fails the PR until fixed or
-      # deliberately added to the baseline.
+      # BLOCKING gate: known findings live in the committed baseline; any NEW
+      # finding makes checkov exit non-zero and fails the run.
+      #
+      # Checkov runs directly (not via bridgecrewio/checkov-action) because that
+      # action hardcodes the frozen image bridgecrew/checkov:2.0.545 (2021),
+      # which names resources differently than the version the baseline was
+      # generated with — the baseline would match nothing. The version here MUST
+      # match the one used to regenerate terraform/.checkov.baseline (3.4.14).
       - name: Run Checkov IaC Security Scan (blocking, with baseline)
-        uses: bridgecrewio/checkov-action@8c07e78c64ddc2209d8c193a4e321aad67677f8d # v12.999.0
-        with:
-          directory: terraform/
-          framework: terraform
-          soft_fail: false
-          baseline: terraform/.checkov.baseline
+        run: |
+          python3 -m venv /tmp/checkov
+          /tmp/checkov/bin/pip install --quiet checkov==3.4.14
+          /tmp/checkov/bin/checkov -d terraform --framework terraform \
+            --baseline terraform/.checkov.baseline --compact
