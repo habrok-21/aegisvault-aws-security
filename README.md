@@ -6,7 +6,7 @@
 [![AWS](https://img.shields.io/badge/AWS-ap--south--1-FF9900?logo=amazonaws&logoColor=white)](https://aws.amazon.com/)
 [![Checkov](https://img.shields.io/badge/IaC%20scan-Checkov-2E8B57)](.github/workflows/security-ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](scripts/posture_scanner.py)
-[![Idle cost](https://img.shields.io/badge/idle%20cost-%240.00-brightgreen)](#cost-profile)
+[![Cost](https://img.shields.io/badge/cost-%242-3%2Fmo%20deployed%20-%20%240.00%20after%20destroy-brightgreen)](#cost-profile)
 
 AegisVault is a deliberately small, fully reproducible security lab. It demonstrates the four failure modes that produce most cloud breaches over privileged key administrators, broken object level authorization, slow manual incident response, and silent configuration drift and shows a working control for each one.
 
@@ -31,6 +31,7 @@ Every claim below is backed by a captured CLI transcript in [`labs/`](labs) and 
 - [Cost Profile](#cost-profile)
 - [Scope and Limitations](#scope-and-limitations)
 - [Roadmap](#roadmap)
+- [Contributing](#contributing)
 - [License](#license)
 
 ---
@@ -196,31 +197,72 @@ Transcript: [`labs/04-posture-and-drift-scan/proof.txt`](labs/04-posture-and-dri
 
 <img src="docs/evidence/04a-drift-scanner-report-cli.png" width="820" alt="Scanner reporting a failed control after drift">
 
+### Lab 5 — Team remote state and IR dead-letter queue
+
+State lives in a shared, versioned S3 bucket behind a DynamoDB lock table, so a team shares one truth and simultaneous applies serialize instead of colliding. The responder's failed invocations land in an SQS dead-letter queue instead of vanishing — after a successful containment run the queue is empty.
+
+Transcript: [`labs/05-remote-state-and-dlq/proof.txt`](labs/05-remote-state-and-dlq/proof.txt)
+
+| State object in S3 + lock table | DLQ configured, empty after a run |
+|---|---|
+| <img src="docs/evidence/05a-remote-state-cli.png" width="440" alt="terraform.tfstate listed in the S3 state bucket and active DynamoDB lock table"> | <img src="docs/evidence/06a-ir-dead-letter-queue-cli.png" width="440" alt="Lambda DeadLetterConfig pointing at the SQS queue with zero messages"> |
+
+The state file itself, one click into the bucket:
+
+<img src="docs/evidence/05b-remote-state-s3-console.png" width="820" alt="terraform.tfstate object inside the aegisvault-tfstate bucket in the S3 console">
+
 ## Repository Layout
 
 ```text
 aegisvault-aws-security/
 ├── .github/workflows/security-ci.yml     # fmt, validate, Checkov on push and PR
-├── docs/evidence/                        # eight verified screenshots, Labs 1-4
+├── docs/evidence/                        # eleven verified screenshots, Labs 1-5
 ├── labs/                                 # raw CLI transcripts per lab
+├── scripts/bootstrap_state.sh             # one-time remote-state setup (macOS/Linux)
 ├── scripts/posture_scanner.py            # eight-control CSPM auditor, exits 1 on drift
 ├── terraform/
-│   ├── envs/lab-single-region/main.tf    # root composition, api_security_mode switch
+│   ├── bootstrap/main.tf                   # one-time: S3 state bucket + DynamoDB lock table
+│   ├── envs/lab-single-region/main.tf    # root composition, api_security_mode switch, name_prefix
+│   ├── envs/lab-single-region/backend.hcl.example  # remote-state config template
 │   ├── modules/
 │   │   ├── landing-zone-kms/             # CMK policy, audit vault
 │   │   ├── zero-trust-api/               # WAF, REGIONAL API, Lambda, DynamoDB, secret
 │   │   └── incident-response/            # CloudTrail, EventBridge, responder, test role
-│   └── policies/scp-guardrails.json      # SCP template, applied at the OU level
+│   ├── policies/scp-guardrails.json      # SCP template, applied at the OU level
+│   └── .checkov.baseline                 # known findings — new ones block CI
+├── LICENSE                                # MIT
 ├── DEPLOYMENT.md
 └── README.md
 ```
+
+## Demo in 60 Seconds
+
+Three commands tell the whole story (run the step 4 exports first):
+
+```bash
+# 1. Cross-tenant read is blocked — Alice gets nothing
+curl -i -H "x-user-id: alice" "$API_URL?order_id=ORD-202"    # 403
+
+# 2. Every control is compliant
+.venv/bin/python scripts/posture_scanner.py                  # 8/8
+
+# 3. Containment: IAM console → aegisvault-compromised-test-role
+#    → AegisVaultQuarantineDenyAll (Effect: Deny, Action: *)
+```
+
+The full runbook — vulnerable-then-hardened BOLA side by side, the WAF burst, and the drift-and-heal exercise — is **[DEPLOYMENT.md §6 Demo Runbook](DEPLOYMENT.md#6-demo-runbook)**.
 
 ## Quick Start
 
 ```bash
 git clone https://github.com/habrok-21/aegisvault-aws-security.git
-cd aegisvault-aws-security/terraform/envs/lab-single-region
-terraform init
+cd aegisvault-aws-security
+
+# One-time per account: shared S3 state bucket + DynamoDB lock table
+./scripts/bootstrap_state.sh
+
+cd terraform/envs/lab-single-region
+terraform init -backend-config=backend.hcl
 terraform apply -var="api_security_mode=hardened" -auto-approve
 ```
 
@@ -228,9 +270,9 @@ Full walkthrough — tooling, all four verifications, the drift exercise, and a 
 
 ## Cost Profile
 
-Everything is serverless or pay-per-request, so idle spend is $0.00. A deploy, full verification pass, and destroy lands in the low cents: a few Lambda invocations, one secret, a handful of DynamoDB writes, a small CloudTrail and S3 volume.
+While deployed, the fixed charges are: one KMS customer-managed key ($1.00/month while enabled), the WAFv2 ACL and rule (about $1–2/month), and one Secrets Manager secret ($0.40/month) — roughly **$2.40–3.40/month while the stack lives** (Lambda, API Gateway, DynamoDB, CloudTrail management events, S3 and EventBridge all sit inside their free tiers at lab volume). After `terraform destroy` the ongoing bill returns to $0.00 (the KMS key lingers in its 7-day deletion window at about $0.23 prorated). A deploy, full verification pass, and destroy in one sitting lands in the low cents: a few Lambda invocations, one secret, a handful of DynamoDB writes, a small CloudTrail and S3 volume.
 
-Two items survive `terraform destroy`: the CMK bills about $1/month while pending deletion (7-day window, roughly $0.23 prorated), and Lambda log groups created implicitly by the runtime are not Terraform-managed — DEPLOYMENT.md step 6 removes them.
+Three things survive `terraform destroy`: the CMK bills about $1/month while pending deletion (7-day window, roughly $0.23 prorated); Lambda log groups created implicitly by the runtime are not Terraform-managed — DEPLOYMENT.md step 7.4 removes them; and the remote-state bucket + lock table persist by design (about $0.01/month, so teardown never eats your state).
 
 ## Scope and Limitations
 
@@ -240,12 +282,22 @@ Two items survive `terraform destroy`: the CMK bills about $1/month while pendin
 - **Quarantine is invisible to Terraform.** The inline policy persists across applies; expect to detach it manually or re-create the role.
 - **No authentication.** `x-user-id` is an unverified header. Swap in Cognito or a JWT authorizer for anything real.
 - **Demo rows reseed on every request.** Both orders are written on each invocation.
-- **Checkov is advisory.** `soft_fail: true` reports but does not block; `fmt -check` and `validate` do block.
+- **Checkov blocks CI.** A committed baseline (`terraform/.checkov.baseline`) records known findings; any *new* finding fails the PR. `fmt -check` and `validate` also block.
 - **No API access logging and no log retention policy.** Both are on the roadmap.
+
+## Roadmap
+
+Tracked in [DEPLOYMENT.md § Roadmap](DEPLOYMENT.md#roadmap): a Cognito authorizer replacing the `x-user-id` header, API access logs with retention, GuardDuty finding ingestion, attaching the SCP through Terraform, and a multi-region trail.
+
+## Contributing
+
+Got an idea to make this better? **Contribute here.** Fork → branch → pull request — that's it.
+
+Ideas welcome on: a Cognito authorizer replacing the `x-user-id` header, API access logging, GuardDuty finding ingestion, multi-region support, new drift controls, better Windows support, or anything you'd want in a real cloud security baseline. Full guidelines, including the two rules every PR must keep (the free-tier budget and a green CI run), are in **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — free to use, copy, modify, and redistribute, for any purpose, commercial or not. See [LICENSE](LICENSE).
 
 ---
 

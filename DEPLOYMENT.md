@@ -31,7 +31,7 @@ Every command derives its values from `terraform output`, so nothing needs hardc
 - Permission to create KMS, S3, IAM, Lambda, API Gateway, WAFv2, DynamoDB, Secrets Manager, CloudTrail, and EventBridge resources.
 - **Terraform 1.5.0+** (CI pins 1.9.8; the config pins the AWS provider to `~> 5.0`).
 - **AWS CLI v2**, **Python 3.10+** with `venv`, plus `git` and `curl`.
-- Region: **`ap-south-1`**, hardcoded in the provider block. To use another region, change it there and in the log-group cleanup in step 7.
+- Region: defaults to **`ap-south-1`**. Set any region with `terraform apply -var="region=eu-west-1"` or a `terraform.tfvars` file (see `terraform.tfvars.example`) — no code edits needed. If you change it, also pass `--region <your-region>` to the cleanup commands in step 7.
 
 WAFv2, CloudTrail, and the CMK all cost money in aggregate. Do step 7 when you finish.
 
@@ -139,6 +139,8 @@ aws sts get-caller-identity #powershell
 
 Expect an ARN ending `:user/aegisvault-admin`. If it ends `:root`, stop and redo step 3.
 
+**Working as a team:** repeat steps 1–4 once per person — each teammate creates their **own** IAM user (e.g. `alice-dev`, `bob-dev`) with `AdministratorAccess` and runs `aws configure` with their own key. Never share access keys, and never use the root account for day-to-day work.
+
 ## 4. Deploy
 
 ### Clone and prepare the environment
@@ -152,8 +154,12 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install boto3
 
+# One-time remote-state setup: creates the shared S3 state bucket +
+# DynamoDB lock table, then writes backend.hcl (run once per account).
+./scripts/bootstrap_state.sh
+
 cd terraform/envs/lab-single-region
-terraform init
+terraform init -backend-config=backend.hcl
 ```
 
 ```powershell
@@ -166,11 +172,20 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .venv\Scripts\Activate.ps1
 pip install boto3
 
+# One-time remote-state setup (Windows has no bash script — run it by hand):
+#   terraform -chdir=terraform\bootstrap init
+#   terraform -chdir=terraform\bootstrap apply -auto-approve -var="region=ap-south-1"
+# then copy terraform\envs\lab-single-region\backend.hcl.example to
+# backend.hcl and replace ACCOUNT_ID with `aws sts get-caller-identity`.
 Set-Location terraform\envs\lab-single-region
-terraform init
+terraform init -backend-config=backend.hcl
 ```
 
 The `Set-ExecutionPolicy` line is per-session and only needed the first time; without it PowerShell refuses to run the activation script.
+
+> **Have an existing local `terraform.tfstate`?** Add `-migrate-state` to the `init` command above — Terraform moves your current state into the S3 bucket safely and shows you what it did.
+>
+> **What this gives you:** the state file now lives in S3 where the whole team reads the same copy, and DynamoDB locking makes a second simultaneous `terraform apply` *wait* instead of corrupting the first one. The bucket and table are tiny (~$0.01/month) and intentionally outlive `terraform destroy` — teardown never eats your state.
 
 ### Apply
 
@@ -198,7 +213,7 @@ terraform apply -var="api_security_mode=vulnerable" -auto-approve
 terraform apply -var="api_security_mode=vulnerable" -auto-approve
 ```
 
-Terraform prints four outputs. Load them into your shell so later steps need no editing:
+Terraform prints its outputs. Load the key ones into your shell so later steps need no editing:
 
 ```bash
 #Linux or Mac
@@ -226,6 +241,7 @@ $env:API_URL
 | `audit_bucket_name` | `aegisvault-audit-vault-<account-id>` |
 | `compromised_test_role_arn` | `arn:aws:iam::<account-id>:role/aegisvault-compromised-test-role` |
 | `kms_key_id` | key UUID |
+| `ir_dlq_url` | `https://sqs.<region>.amazonaws.com/<account-id>/aegisvault-ir-dlq` (empty unless containment fails) |
 
 Switching mode is an in-place environment update on the Lambda, not a redeploy. Exported values survive a mode switch; the URL does not change.
 
@@ -264,18 +280,20 @@ Confirm `x-amz-apigw-id` is present and no `x-amz-cf-id`, `x-cache`, or `cloudfr
 ```bash
 #Linux or Mac
 API_ID="$(echo "$API_URL" | sed -E 's#https://([^.]+)\..*#\1#')"
+REGION="$(echo "$API_URL" | sed -E 's#https://[^.]+\.execute-api\.([a-z0-9-]+)\..*#\1#')"
 
 aws wafv2 get-web-acl-for-resource \
-  --resource-arn "arn:aws:apigateway:ap-south-1::/restapis/${API_ID}/stages/prod" \
+  --resource-arn "arn:aws:apigateway:${REGION}::/restapis/${API_ID}/stages/prod" \
   --query 'WebACL.{Name:Name,Rules:Rules[*].Name}'
 ```
 
 ```powershell
 #Windows
 $API_ID = ($env:API_URL -split '/')[2].Split('.')[0]
+$REGION = ($env:API_URL -split '\.')[2]
 
 aws wafv2 get-web-acl-for-resource `
-  --resource-arn "arn:aws:apigateway:ap-south-1::/restapis/$API_ID/stages/prod" `
+  --resource-arn "arn:aws:apigateway:$REGION::/restapis/$API_ID/stages/prod" `
   --query 'WebACL.{Name:Name,Rules:Rules[*].Name}'
 ```
 
@@ -332,6 +350,23 @@ aws s3 ls "s3://$env:BUCKET/forensics/incidents/"
 
 Re-running 5.3 is idempotent: it overwrites the same inline policy. The responder ignores any principal that does not match the monitored role name, so a bad ARN returns `{"status":"ignored"}` rather than breaking anything.
 
+Confirm the dead-letter queue is empty (it only fills if containment *fails* on every retry):
+
+```bash
+#Linux or Mac
+aws sqs get-queue-attributes \
+  --queue-url "$(cd terraform/envs/lab-single-region && terraform output -raw ir_dlq_url)" \
+  --attribute-names ApproximateNumberOfMessages
+```
+
+```powershell
+#Windows
+$dlq = (Set-Location terraform\envs\lab-single-region; terraform output -raw ir_dlq_url)
+aws sqs get-queue-attributes --queue-url $dlq --attribute-names ApproximateNumberOfMessages
+```
+
+Expect `ApproximateNumberOfMessages: 0`. Anything else means a containment run failed and the original event was preserved for replay.
+
 ### 5.4 Posture scan and the drift exercise
 
 ```bash
@@ -347,6 +382,8 @@ Set-Location $HOME\aegisvault-aws-security
 ```
 
 Expect `Summary: 8/8 controls compliant.` and exit code `0`.
+
+> **Using a non-default name prefix?** The scanner looks up `aegisvault-*` names by default. If you deployed with `-var="name_prefix=..."`, export the same value first: `export AEGISVAULT_PREFIX=myname` (PowerShell: `$env:AEGISVAULT_PREFIX = "myname"`).
 
 Cause drift: S3 console → the audit vault → **Edit** public access block → clear **Block all public access** → save. Re-run:
 
@@ -380,7 +417,7 @@ Re-run the scanner to return to 8/8.
 
 ### 5.5 CI gate
 
-Open a PR. `terraform fmt -check` and `terraform validate` are blocking; Checkov is advisory (`soft_fail: true`). `fmt -check` fails first in practice — run `terraform fmt -recursive` before pushing.
+Open a PR. `terraform fmt -check`, `terraform validate`, and Checkov are all **blocking**. Checkov runs against a committed baseline (`terraform/.checkov.baseline`): known findings pass, any *new* finding fails the PR until fixed or deliberately baselined. `fmt -check` fails first in practice — run `terraform fmt -recursive` before pushing.
 
 ## 6. Demo Runbook
 
@@ -486,6 +523,8 @@ terraform destroy -auto-approve
 
 Wait for `Destroy complete!`.
 
+> The remote-state resources are **not** destroyed — the S3 state bucket and DynamoDB lock table persist by design (`force_destroy = false`), costing about $0.01/month. Delete them by hand (`terraform -chdir=../../bootstrap destroy`) only if you're finished with the account entirely.
+
 ### 7.4 Delete orphaned log groups
 
 Lambda creates `/aws/lambda/aegisvault-orders-api` and `/aws/lambda/aegisvault-ir-responder` implicitly. Terraform does not manage them and they outlive destroy:
@@ -539,11 +578,13 @@ The first two return nothing. The alias may still list during the 7-day pending-
 | Symptom | Cause | Fix |
 |---|---|---|
 | `terraform init` rejects the provider | Terraform older than 1.5 | Upgrade Terraform |
+| `zsh: command not found: python` (or `ModuleNotFoundError: No module named 'boto3'`) | macOS has no bare `python`, and boto3 lives in the project venv | Activate the venv first (`source .venv/bin/activate`), or call the interpreter directly: `.venv/bin/python scripts/posture_scanner.py` (Windows: `.venv\Scripts\python.exe`) |
 | CloudTrail create fails on the bucket policy | Policy not yet applied | Already guarded by `depends_on`; re-run `terraform apply` |
+| `Policy contains one or more invalid principals` on `terraform apply` | A role named in the key policy does not exist yet (first-run ordering or IAM propagation delay) | Re-run `terraform apply` — the roles are created during the failed run, so the retry succeeds |
 | Every request returns `403` | WAF rate limit tripped | Wait five minutes, or send from another IP |
 | Hardened mode returns `403` for `bob` too | Wrong or missing `x-user-id` | Header is case-insensitive; the value must equal `owner_id` exactly |
 | `terraform output -raw` prints nothing | Applied from the wrong directory, or state missing | `cd terraform/envs/lab-single-region` and confirm `terraform output` lists values |
-| Scanner reports 8 FAIL with one error string | Wrong account or region | Check `sts get-caller-identity` and that the provider region is `ap-south-1` |
+| Scanner reports 8 FAIL with one error string | Wrong account or region | Check `sts get-caller-identity` and that the provider region matches the stack (`var.region`) |
 | Responder returns `ignored` | ARN lacks the monitored role name | Use the exact `compromised_test_role_arn` output |
 | `terraform destroy` leaves the bucket | Objects written after a failed apply | Step 7.5, then destroy again |
 | Redeploy within 7 days fails on the alias | Old key still pending deletion | Create the key anyway (alias re-points) or `cancel-key-deletion` first |
@@ -556,9 +597,9 @@ The first two return nothing. The alias may still list during the 7-day pending-
 
 - **Repeated applies are safe.** Everything is declarative; only the Lambda environment variable changes between modes.
 - **The responder is single-target.** Retarget it by editing `MONITORED_ROLE_NAME` and the EventBridge pattern, then re-apply.
-- **Watch for name collisions** in shared accounts. The bucket is account-scoped and therefore unique; the rest are not.
+- **Watch for name collisions** in shared accounts. S3 bucket names and IAM role names are global, so a second stack in the same account needs a unique `name_prefix` (`terraform apply -var="name_prefix=aegisvault-eu"`); the account-scoped bucket is unique by construction.
 - **CloudTrail logs accumulate** under `s3://<bucket>/cloudtrail/`. There is no lifecycle rule — long-lived deployments need one.
-- **Destroy before you switch regions.** The provider region is hardcoded, and an existing stack will not follow a new one.
+- **Destroy before you switch regions.** The region is fixed at apply time (`var.region`); an existing stack does not move with it — destroy, then re-apply with `-var="region=<new-region>"`.
 - **Shell state is per-window.** `export` and `$env:` values vanish when you close the terminal. Re-run the step 4 exports in any new session.
 
 ## Roadmap
@@ -570,7 +611,7 @@ Improvements that would move this from lab to something closer to production. Ro
 - [ ] API Gateway access logs with a retention policy
 - [ ] GuardDuty finding ingestion alongside the EventBridge IAM rule
 - [ ] Responder-side detach plus a `terraform import` path for quarantined roles
-- [ ] Blocking Checkov with a documented baseline
+- [x] Blocking Checkov with a documented baseline (`.checkov.baseline`, pinned actions)
 - [ ] Multi-region trail and cross-region vault replication
 
 Notes for whoever picks these up:
@@ -580,13 +621,14 @@ Notes for whoever picks these up:
 - **Access logs and retention.** Attach an access log group to the `prod` stage and set `retention_in_days`. Do the same for both Lambda log groups, which currently have no policy.
 - **GuardDuty ingestion.** Add a second EventBridge rule on `aws.guardduty` findings filtered to `Recon` and `PrivilegeEscalation` types, and widen the responder's allowlist of trigger sources.
 - **Responder detach.** Add a second entry point that calls `delete_role_policy` and a small CLI wrapper. Pair it with `terraform import` so a re-apply reconciles a quarantined role instead of leaving drift.
-- **Blocking Checkov.** Flip `soft_fail` to `false` only after committing a `.checkov.baseline` file, otherwise the first PR fails on existing findings.
+- **Blocking Checkov.** Done: `soft_fail: false` with a committed `terraform/.checkov.baseline` (generated with checkov 3.4.14 to match the action's image). Regenerate it after intentional infra changes with `uvx --from 'checkov==3.4.14' checkov -d terraform --framework terraform --create-baseline`.
 - **Multi-region.** Set `is_multi_region_trail = true`, add a replica bucket with its own key, and extend the scanner to check both regions.
 
 ## Rebuild Checklist
 
 - [ ] Tools installed and `aws sts get-caller-identity` returns a non-root user
-- [ ] `terraform apply` completes; four outputs exported
+- [ ] `terraform apply` completes; key outputs exported (`API_URL`, `ROLE_ARN`, `BUCKET`, `KEY_ID`)
+- [ ] 5.3 DLQ check returns `ApproximateNumberOfMessages: 0`
 - [ ] 5.1 returns 200 for `bob` and 403 for `alice`
 - [ ] 5.2 shows the ACL attached
 - [ ] 5.3 shows `CONTAINED` and `AccessDenied`

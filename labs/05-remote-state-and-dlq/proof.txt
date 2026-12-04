@@ -1,0 +1,81 @@
+=== PROOF LAB 5: TEAM REMOTE STATE & IR DEAD-LETTER QUEUE ===
+
+[1. REMOTE STATE] One-time bootstrap created the shared state backend
+(6 resources, 0 destroyed):
+$ ./scripts/bootstrap_state.sh
+aws_dynamodb_table.tflocks: Creation complete after 13s [id=aegisvault-tf-locks]
+Apply complete! Resources: 6 added, 0 changed, 0 destroyed.
+
+State bucket versioning:
+$ aws s3api get-bucket-versioning --bucket aegisvault-tfstate-065607958908
+{
+    "Status": "Enabled"
+}
+
+Lock table:
+$ aws dynamodb describe-table --table-name aegisvault-tf-locks
+{
+    "Name": "aegisvault-tf-locks",
+    "Status": "ACTIVE",
+    "Key": "LockID"
+}
+
+[2. STATE MIGRATION] Existing local state moved into S3 (local backup kept
+at terraform/envs/lab-single-region/terraform.tfstate.backup-20261204-110024):
+$ terraform init -backend-config=backend.hcl -migrate-state
+Terraform has been successfully initialized!
+
+$ aws s3api list-objects-v2 --bucket aegisvault-tfstate-065607958908
+aegisvault/lab-single-region/terraform.tfstate   (73536 bytes)
+
+[3. APPLY AFTER MIGRATION] (Plan was: 2 to add, 2 to change, 0 to destroy)
+  # aws_kms_key_policy.aegis_full will be created
+  # module.incident_response.aws_iam_role_policy.ir_lambda_policy will be updated in-place
+  # module.incident_response.aws_lambda_function.ir_responder will be updated in-place
+  # module.incident_response.aws_sqs_queue.ir_dlq will be created
+Apply complete! Resources: 2 added, 2 changed, 0 destroyed.
+
+[4. DEAD-LETTER QUEUE CONFIGURED] EventBridge -> Lambda is asynchronous, so
+failed events land in SQS after Lambda's 2 retries instead of vanishing:
+$ aws lambda get-function-configuration --function-name aegisvault-ir-responder
+{
+    "DeadLetterConfig": {
+        "TargetArn": "arn:aws:sqs:ap-south-1:065607958908/aegisvault-ir-dlq"
+    }
+}
+
+$ terraform output -raw ir_dlq_url
+https://sqs.ap-south-1.amazonaws.com/065607958908/aegisvault-ir-dlq
+
+[5. DLQ EMPTY BEFORE TEST]:
+$ aws sqs get-queue-attributes --queue-url ... --attribute-names ApproximateNumberOfMessages
+{
+    "Attributes": {
+        "ApproximateNumberOfMessages": "0"
+    }
+}
+
+[6. CONTAINMENT RE-TEST AFTER THE DLQ CHANGE] (Expected: CONTAINED):
+{"incident_id": "INC-20261204-053321", "severity": "HIGH", "trigger_event": "PutRolePolicy", "event_time": "2026-12-04T05:33:20.855492+00:00", "source_ip": "198.51.100.42", "compromised_principal": "arn:aws:iam::065607958908:role/aegisvault-compromised-test-role", "containment_action": "Attached AegisVaultQuarantineDenyAll inline policy to aegisvault-compromised-test-role", "status": "CONTAINED"}
+
+[7. DLQ AFTER A SUCCESSFUL RUN] (Expected: 0 — the queue only fills when
+containment itself fails on every retry):
+{
+    "Attributes": {
+        "ApproximateNumberOfMessages": "0"
+    }
+}
+
+[8. POSTURE SCAN UNCHANGED BY ALL OF THE ABOVE]:
+=== AEGISVAULT CONTINUOUS POSTURE & DRIFT SCANNER (ap-south-1) ===
+
+[PASS] CSPM-01 - KMS Automatic Key Rotation: KeyRotationEnabled=True
+[PASS] CSPM-02 - KMS Key Admin Decrypt Separation: ExplicitDenyPresent=True
+[PASS] CSPM-03 - S3 Audit Vault Block Public Access: Config={'BlockPublicAcls': True, 'IgnorePublicAcls': True, 'BlockPublicPolicy': True, 'RestrictPublicBuckets': True}
+[PASS] CSPM-04 - S3 Audit Vault Versioning: VersioningEnabled=True
+[PASS] CSPM-05 - DynamoDB CMK Encryption: SSEType=KMS, Status=ENABLED
+[PASS] CSPM-06 - API Gateway WAFv2 Protection: WafDeployed=True
+[PASS] CSPM-07 - CloudTrail Control-Plane Logging: IsLogging=True
+[PASS] CSPM-08 - EventBridge Automated IR Rule: RuleEnabled=True
+
+Summary: 8/8 controls compliant. (exit=0)
