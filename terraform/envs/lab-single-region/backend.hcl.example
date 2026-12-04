@@ -1,0 +1,11 @@
+# Copy this file to `backend.hcl` (gitignored) and replace ACCOUNT_ID,
+# or generate it automatically with scripts/bootstrap_state.sh.
+#
+#   terraform init -backend-config=backend.hcl
+#   (add -migrate-state if you have an existing local terraform.tfstate)
+
+bucket         = "aegisvault-tfstate-ACCOUNT_ID"
+key            = "aegisvault/lab-single-region/terraform.tfstate"
+region         = "ap-south-1"
+dynamodb_table = "aegisvault-tf-locks"
+encrypt        = true

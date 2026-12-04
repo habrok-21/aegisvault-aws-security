@@ -1,3 +1,7 @@
+variable "region" {
+  type = string
+}
+
 variable "project_prefix" {
   type    = string
   default = "aegisvault"
@@ -101,6 +105,15 @@ resource "aws_iam_role" "ir_lambda_role" {
   })
 }
 
+# Dead-letter queue: EventBridge invokes this Lambda asynchronously, so if
+# containment ever fails on every retry, the event lands here instead of
+# vanishing. (SQS-managed encryption — free, no KMS key needed.)
+resource "aws_sqs_queue" "ir_dlq" {
+  name                      = "${var.project_prefix}-ir-dlq"
+  message_retention_seconds = 1209600 # 14 days
+  sqs_managed_sse_enabled   = true
+}
+
 resource "aws_iam_role_policy" "ir_lambda_policy" {
   name = "${var.project_prefix}-ir-containment-policy"
   role = aws_iam_role.ir_lambda_role.id
@@ -111,7 +124,13 @@ resource "aws_iam_role_policy" "ir_lambda_policy" {
         Sid      = "CloudWatchLogs"
         Effect   = "Allow"
         Action   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "arn:aws:logs:ap-south-1:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${var.project_prefix}-ir-responder:*"
+        Resource = "arn:aws:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${var.project_prefix}-ir-responder:*"
+      },
+      {
+        Sid      = "SendFailedInvocationsToDLQ"
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = aws_sqs_queue.ir_dlq.arn
       },
       {
         Sid      = "QuarantineCompromisedRoleOnly"
@@ -156,6 +175,16 @@ resource "aws_lambda_function" "ir_responder" {
       MONITORED_ROLE_NAME = aws_iam_role.compromised_test_role.name
     }
   }
+
+  # Asynchronous (EventBridge) invocations only: failed events go to the DLQ
+  # after Lambda's 2 retries. depends_on is required because Lambda validates
+  # the role's sqs:SendMessage permission when the function config is saved —
+  # without it a fresh apply can fail with AccessDeniedException.
+  dead_letter_config {
+    target_arn = aws_sqs_queue.ir_dlq.arn
+  }
+
+  depends_on = [aws_iam_role_policy.ir_lambda_policy]
 }
 
 # 5. EventBridge Detection Rule for High-Risk IAM Privilege Escalation / Recon
@@ -189,3 +218,6 @@ resource "aws_lambda_permission" "allow_eventbridge" {
 
 output "compromised_test_role_arn" { value = aws_iam_role.compromised_test_role.arn }
 output "ir_lambda_name" { value = aws_lambda_function.ir_responder.function_name }
+output "ir_lambda_role_arn" { value = aws_iam_role.ir_lambda_role.arn }
+output "ir_dlq_url" { value = aws_sqs_queue.ir_dlq.url }
+output "ir_dlq_arn" { value = aws_sqs_queue.ir_dlq.arn }

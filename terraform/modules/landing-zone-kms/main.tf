@@ -5,11 +5,6 @@ variable "project_prefix" {
   default = "aegisvault"
 }
 
-variable "extra_decrypt_arns" {
-  type    = list(string)
-  default = []
-}
-
 resource "aws_iam_role" "kms_admin" {
   name = "${var.project_prefix}-kms-admin-role"
   assume_role_policy = jsonencode({
@@ -39,50 +34,6 @@ resource "aws_kms_key" "aegis_cmk" {
   deletion_window_in_days = 7
   enable_key_rotation     = true
 
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid       = "AllowRootRecoveryOnly"
-        Effect    = "Allow"
-        Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root" }
-        Action    = "kms:*"
-        Resource  = "*"
-      },
-      {
-        Sid       = "AllowKeyAdministrationOnly"
-        Effect    = "Allow"
-        Principal = { AWS = aws_iam_role.kms_admin.arn }
-        Action = [
-          "kms:Create*", "kms:Describe*", "kms:Enable*", "kms:List*",
-          "kms:Put*", "kms:Update*", "kms:Revoke*", "kms:Disable*",
-          "kms:Get*", "kms:Delete*", "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion"
-        ]
-        Resource = "*"
-      },
-      {
-        Sid       = "DenyKeyAdminFromDecryptingData"
-        Effect    = "Deny"
-        Principal = { AWS = aws_iam_role.kms_admin.arn }
-        Action    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]
-        Resource  = "*"
-      },
-      {
-        Sid       = "AllowWorkloadCryptographicUseOnly"
-        Effect    = "Allow"
-        Principal = { AWS = concat([aws_iam_role.workload_role.arn], var.extra_decrypt_arns) }
-        Action    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"]
-        Resource  = "*"
-      },
-      {
-        Sid       = "AllowCloudTrailEncryptLogs"
-        Effect    = "Allow"
-        Principal = { Service = "cloudtrail.amazonaws.com" }
-        Action    = ["kms:GenerateDataKey*", "kms:DescribeKey"]
-        Resource  = "*"
-      }
-    ]
-  })
 }
 
 resource "aws_kms_alias" "aegis_cmk_alias" {
@@ -123,3 +74,5 @@ output "kms_key_id" { value = aws_kms_key.aegis_cmk.key_id }
 output "kms_key_arn" { value = aws_kms_key.aegis_cmk.arn }
 output "audit_bucket_name" { value = aws_s3_bucket.audit_vault.bucket }
 output "audit_bucket_arn" { value = aws_s3_bucket.audit_vault.arn }
+output "kms_admin_role_arn" { value = aws_iam_role.kms_admin.arn }
+output "workload_role_arn" { value = aws_iam_role.workload_role.arn }

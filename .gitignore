@@ -6,3 +6,7 @@
 __pycache__/
 *.zip
 .DS_Store
+
+# Local-only Terraform settings (backend credentials/config and personal values)
+backend.hcl
+terraform.tfvars

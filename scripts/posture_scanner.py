@@ -1,8 +1,10 @@
 import json
+import os
 import sys
 import boto3
 
-REGION = "ap-south-1"
+REGION = os.environ.get("AWS_REGION", "ap-south-1")
+PREFIX = os.environ.get("AEGISVAULT_PREFIX", "aegisvault")
 sts = boto3.client("sts", region_name=REGION)
 kms = boto3.client("kms", region_name=REGION)
 s3 = boto3.client("s3", region_name=REGION)
@@ -12,7 +14,7 @@ events = boto3.client("events", region_name=REGION)
 wafv2 = boto3.client("wafv2", region_name=REGION)
 
 account_id = sts.get_caller_identity()["Account"]
-bucket_name = f"aegisvault-audit-vault-{account_id}"
+bucket_name = f"{PREFIX}-audit-vault-{account_id}"
 
 findings = []
 
@@ -22,11 +24,11 @@ def record(control_id, title, passed, detail):
     icon = "[PASS]" if passed else "[FAIL]"
     print(f"{icon} {control_id} - {title}: {detail}")
 
-print("=== AEGISVAULT CONTINUOUS POSTURE & DRIFT SCANNER (ap-south-1) ===\n")
+print(f"=== AEGISVAULT CONTINUOUS POSTURE & DRIFT SCANNER ({REGION}) ===\n")
 
 # 1. KMS Rotation & Separation of Duties
 try:
-    key_meta = kms.describe_key(KeyId="alias/aegisvault-master-key")["KeyMetadata"]
+    key_meta = kms.describe_key(KeyId=f"alias/{PREFIX}-master-key")["KeyMetadata"]
     key_id = key_meta["KeyId"]
     rot = kms.get_key_rotation_status(KeyId=key_id)["KeyRotationEnabled"]
     pol = json.loads(kms.get_key_policy(KeyId=key_id, PolicyName="default")["Policy"])
@@ -48,7 +50,7 @@ except Exception as e:
 
 # 3. DynamoDB Customer-Managed KMS Encryption
 try:
-    tbl = dynamodb.describe_table(TableName="aegisvault-orders")["Table"]
+    tbl = dynamodb.describe_table(TableName=f"{PREFIX}-orders")["Table"]
     sse = tbl.get("SSEDescription", {})
     kms_encrypted = sse.get("Status") == "ENABLED" and sse.get("SSEType") == "KMS"
     record("CSPM-05", "DynamoDB CMK Encryption", kms_encrypted, f"SSEType={sse.get('SSEType')}, Status={sse.get('Status')}")
@@ -58,15 +60,15 @@ except Exception as e:
 # 4. WAFv2 Web ACL Active
 try:
     acls = wafv2.list_web_acls(Scope="REGIONAL")["WebACLs"]
-    waf_active = any(w["Name"] == "aegisvault-api-waf" for w in acls)
+    waf_active = any(w["Name"] == f"{PREFIX}-api-waf" for w in acls)
     record("CSPM-06", "API Gateway WAFv2 Protection", waf_active, f"WafDeployed={waf_active}")
 except Exception as e:
     record("CSPM-06", "WAFv2 Protection", False, str(e))
 
 # 5. CloudTrail Logging & EventBridge IR Rule Active
 try:
-    trail_status = cloudtrail.get_trail_status(Name="aegisvault-control-plane-trail")["IsLogging"]
-    rule_state = events.describe_rule(Name="aegisvault-detect-iam-escalation")["State"] == "ENABLED"
+    trail_status = cloudtrail.get_trail_status(Name=f"{PREFIX}-control-plane-trail")["IsLogging"]
+    rule_state = events.describe_rule(Name=f"{PREFIX}-detect-iam-escalation")["State"] == "ENABLED"
     record("CSPM-07", "CloudTrail Control-Plane Logging", trail_status, f"IsLogging={trail_status}")
     record("CSPM-08", "EventBridge Automated IR Rule", rule_state, f"RuleEnabled={rule_state}")
 except Exception as e:

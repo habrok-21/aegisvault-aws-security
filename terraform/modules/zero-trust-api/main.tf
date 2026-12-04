@@ -1,3 +1,7 @@
+variable "region" {
+  type = string
+}
+
 variable "project_prefix" {
   type    = string
   default = "aegisvault"
@@ -214,3 +218,4 @@ resource "aws_wafv2_web_acl_association" "api_waf_assoc" {
 output "api_invoke_url" {
   value = "${aws_api_gateway_stage.prod.invoke_url}/orders"
 }
+output "api_lambda_role_arn" { value = aws_iam_role.api_lambda_role.arn }

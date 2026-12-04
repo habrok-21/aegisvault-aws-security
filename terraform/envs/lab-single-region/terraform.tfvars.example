@@ -1,0 +1,5 @@
+# Copy this file to terraform.tfvars and edit as needed.
+# terraform.tfvars is gitignored, so your values never leave your machine.
+
+region            = "ap-south-1" # any commercial region: eu-west-1, us-east-2, ...
+api_security_mode = "hardened"    # "hardened" or "vulnerable" (Lab 2 demo)

@@ -1,0 +1,123 @@
+{
+    "failed_checks": [
+        {
+            "file": "/bootstrap/main.tf",
+            "findings": [
+                {
+                    "resource": "aws_dynamodb_table.tflocks",
+                    "check_ids": [
+                        "CKV_AWS_119",
+                        "CKV_AWS_28"
+                    ]
+                },
+                {
+                    "resource": "aws_s3_bucket.tfstate",
+                    "check_ids": [
+                        "CKV2_AWS_61",
+                        "CKV2_AWS_62",
+                        "CKV_AWS_144",
+                        "CKV_AWS_145",
+                        "CKV_AWS_18"
+                    ]
+                }
+            ]
+        },
+        {
+            "file": "/modules/incident-response/main.tf",
+            "findings": [
+                {
+                    "resource": "module.incident_response.aws_cloudtrail.aegis_trail",
+                    "check_ids": [
+                        "CKV2_AWS_10",
+                        "CKV_AWS_252",
+                        "CKV_AWS_35",
+                        "CKV_AWS_67"
+                    ]
+                },
+                {
+                    "resource": "module.incident_response.aws_lambda_function.ir_responder",
+                    "check_ids": [
+                        "CKV_AWS_115",
+                        "CKV_AWS_117",
+                        "CKV_AWS_173",
+                        "CKV_AWS_272",
+                        "CKV_AWS_50"
+                    ]
+                }
+            ]
+        },
+        {
+            "file": "/modules/landing-zone-kms/main.tf",
+            "findings": [
+                {
+                    "resource": "module.landing_zone_kms.aws_s3_bucket.audit_vault",
+                    "check_ids": [
+                        "CKV2_AWS_61",
+                        "CKV2_AWS_62",
+                        "CKV_AWS_144",
+                        "CKV_AWS_18"
+                    ]
+                }
+            ]
+        },
+        {
+            "file": "/modules/zero-trust-api/main.tf",
+            "findings": [
+                {
+                    "resource": "module.zero_trust_api.aws_api_gateway_method.get_orders",
+                    "check_ids": [
+                        "CKV2_AWS_53",
+                        "CKV_AWS_59"
+                    ]
+                },
+                {
+                    "resource": "module.zero_trust_api.aws_api_gateway_rest_api.api",
+                    "check_ids": [
+                        "CKV_AWS_237"
+                    ]
+                },
+                {
+                    "resource": "module.zero_trust_api.aws_api_gateway_stage.prod",
+                    "check_ids": [
+                        "CKV2_AWS_4",
+                        "CKV2_AWS_51",
+                        "CKV2_AWS_77",
+                        "CKV_AWS_120",
+                        "CKV_AWS_73",
+                        "CKV_AWS_76"
+                    ]
+                },
+                {
+                    "resource": "module.zero_trust_api.aws_dynamodb_table.orders",
+                    "check_ids": [
+                        "CKV_AWS_28"
+                    ]
+                },
+                {
+                    "resource": "module.zero_trust_api.aws_lambda_function.orders_api",
+                    "check_ids": [
+                        "CKV_AWS_115",
+                        "CKV_AWS_116",
+                        "CKV_AWS_117",
+                        "CKV_AWS_173",
+                        "CKV_AWS_272",
+                        "CKV_AWS_50"
+                    ]
+                },
+                {
+                    "resource": "module.zero_trust_api.aws_secretsmanager_secret.api_secret",
+                    "check_ids": [
+                        "CKV2_AWS_57"
+                    ]
+                },
+                {
+                    "resource": "module.zero_trust_api.aws_wafv2_web_acl.api_waf",
+                    "check_ids": [
+                        "CKV2_AWS_31",
+                        "CKV_AWS_192"
+                    ]
+                }
+            ]
+        }
+    ]
+}
