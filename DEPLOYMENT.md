@@ -28,6 +28,7 @@ Every command derives its values from `terraform output`, so nothing needs hardc
 ## 1. Prerequisites
 
 - An AWS account you can afford to break. A sandbox or dedicated member account, **not production**.
+- **A personal (standalone) AWS account is strongly recommended.** If your account belongs to an AWS Organization (college, company, or a family/org-managed account), an SCP may deny `s3:CreateBucket` or `dynamodb:CreateTable` and the bootstrap in step 4 will fail with `explicit deny in a service control policy`. There is no code fix for this — use a personal account, or ask your org admin to relax the SCP.
 - Permission to create KMS, S3, IAM, Lambda, API Gateway, WAFv2, DynamoDB, Secrets Manager, CloudTrail, and EventBridge resources.
 - **Terraform 1.5.0+** (CI pins 1.9.8; the config pins the AWS provider to `~> 5.0`).
 - **AWS CLI v2**, **Python 3.10+** with `venv`, plus `git` and `curl`.
@@ -113,11 +114,11 @@ Close and reopen PowerShell afterwards so the new `PATH` entries load. If `winge
 Configure the CLI (credentials land in `~/.aws/credentials`, never in the repo):
 
 ```bash
-aws configure #bash
+aws configure
 ```
 
 ```powershell
-aws configure #powershell
+aws configure
 ```
 
 | Prompt | Value |
@@ -130,11 +131,11 @@ aws configure #powershell
 Confirm the CLI can talk to AWS — this call is free:
 
 ```bash
-aws sts get-caller-identity #bash
+aws sts get-caller-identity
 ```
 
 ```powershell
-aws sts get-caller-identity #powershell
+aws sts get-caller-identity
 ```
 
 Expect an ARN ending `:user/aegisvault-admin`. If it ends `:root`, stop and redo step 3.
@@ -578,6 +579,8 @@ The first two return nothing. The alias may still list during the 7-day pending-
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| `zsh: command not found: #...`, `invalid choice '#bash'`, or `no matches found: (comment).` | macOS `zsh` does not treat `#` as a comment when you paste a whole block into an interactive prompt (bash does) | Run `setopt interactivecomments` once, or paste the block and delete any line that starts with `#` — every command in this guide runs on its own line |
+| `AccessDenied ... explicit deny in a service control policy` on `CreateBucket` / `CreateTable` | Your AWS account is inside an AWS Organization whose SCP forbids those actions (common for college/company-managed accounts) | Use a personal standalone AWS account, or ask your org admin to allow `s3:CreateBucket` and `dynamodb:CreateTable` |
 | `terraform init` rejects the provider | Terraform older than 1.5 | Upgrade Terraform |
 | `zsh: command not found: python` (or `ModuleNotFoundError: No module named 'boto3'`) | macOS has no bare `python`, and boto3 lives in the project venv | Activate the venv first (`source .venv/bin/activate`), or call the interpreter directly: `.venv/bin/python scripts/posture_scanner.py` (Windows: `.venv\Scripts\python.exe`) |
 | CloudTrail create fails on the bucket policy | Policy not yet applied | Already guarded by `depends_on`; re-run `terraform apply` |
