@@ -70,7 +70,7 @@ resource "aws_iam_role_policy" "api_lambda_least_priv" {
         Sid      = "CloudWatchLogsOnly"
         Effect   = "Allow"
         Action   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "arn:aws:logs:ap-south-1:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${var.project_prefix}-orders-api:*"
+        Resource = "arn:aws:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${var.project_prefix}-orders-api:*"
       },
       {
         Sid      = "ScopedSecretReadOnly"
