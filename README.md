@@ -274,7 +274,7 @@ terraform init -backend-config=backend.hcl
 terraform apply -var="api_security_mode=hardened" -auto-approve
 ```
 
-Full walkthrough — tooling, all four verifications, the drift exercise, and a clean teardown — is in **[DEPLOYMENT.md](DEPLOYMENT.md)**.
+Full walkthrough — tooling, all five verifications, the drift exercise, and a clean teardown — is in **[DEPLOYMENT.md](DEPLOYMENT.md)**.
 
 ## Cost Profile
 

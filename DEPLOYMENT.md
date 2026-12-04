@@ -1,6 +1,6 @@
 # Deployment and Operations
 
-Deploy AegisVault, run all four live validations, demo it then destroy everything for a $0.00 ongoing bill.
+Deploy AegisVault, run all five live validations, demo it then destroy everything for a $0.00 ongoing bill.
 
 Read this once end to end before starting. Steps 4 and 7 are the only ones that touch your account, and step 7 is the one people skip.
 
@@ -242,6 +242,7 @@ $env:API_URL
 | `compromised_test_role_arn` | `arn:aws:iam::<account-id>:role/aegisvault-compromised-test-role` |
 | `kms_key_id` | key UUID |
 | `ir_dlq_url` | `https://sqs.<region>.amazonaws.com/<account-id>/aegisvault-ir-dlq` (empty unless containment fails) |
+| `ir_dlq_arn` | `arn:aws:sqs:<region>:<account-id>:aegisvault-ir-dlq` |
 
 Switching mode is an in-place environment update on the Lambda, not a redeploy. Exported values survive a mode switch; the URL does not change.
 
@@ -383,7 +384,7 @@ Set-Location $HOME\aegisvault-aws-security
 
 Expect `Summary: 8/8 controls compliant.` and exit code `0`.
 
-> **Using a non-default name prefix?** The scanner looks up `aegisvault-*` names by default. If you deployed with `-var="name_prefix=..."`, export the same value first: `export AEGISVAULT_PREFIX=myname` (PowerShell: `$env:AEGISVAULT_PREFIX = "myname"`).
+> **Using a non-default name prefix or region?** The scanner looks up `aegisvault-*` names in `ap-south-1` by default. If you deployed with `-var="name_prefix=..."`, export the same value first: `export AEGISVAULT_PREFIX=myname` (PowerShell: `$env:AEGISVAULT_PREFIX = "myname"`). If you deployed in another region, export it too: `export AWS_REGION=eu-west-1` (PowerShell: `$env:AWS_REGION = "eu-west-1"`).
 
 Cause drift: S3 console → the audit vault → **Edit** public access block → clear **Block all public access** → save. Re-run:
 
@@ -421,7 +422,7 @@ Open a PR. `terraform fmt -check`, `terraform validate`, and Checkov are all **b
 
 ## 6. Demo Runbook
 
-For showing the platform to a reviewer, interviewer, or teammate. Five minutes of setup, then four beats. Run 5.1–5.4 first so you know each one behaves.
+For showing the platform to a reviewer, interviewer, or teammate. Five minutes of setup, then four beats. Run 5.1–5.5 first so you know each one behaves.
 
 ### 6.1 The three-command version
 
@@ -483,7 +484,7 @@ Then hand over the README for the architecture and evidence.
 
 ## 7. Teardown
 
-Do all six steps. Steps 7.1–7.4 exist because Terraform alone leaves residue.
+Do all six steps. Steps 7.1, 7.2, 7.4, and 7.5 exist because Terraform alone leaves residue — the SCP was never Terraform's, the quarantine is an inline policy the Lambda attached, log groups are Lambda-created, and a failed apply can strand objects.
 
 ### 7.1 Detach the SCP, if you applied it
 
@@ -621,7 +622,7 @@ Notes for whoever picks these up:
 - **Access logs and retention.** Attach an access log group to the `prod` stage and set `retention_in_days`. Do the same for both Lambda log groups, which currently have no policy.
 - **GuardDuty ingestion.** Add a second EventBridge rule on `aws.guardduty` findings filtered to `Recon` and `PrivilegeEscalation` types, and widen the responder's allowlist of trigger sources.
 - **Responder detach.** Add a second entry point that calls `delete_role_policy` and a small CLI wrapper. Pair it with `terraform import` so a re-apply reconciles a quarantined role instead of leaving drift.
-- **Blocking Checkov.** Done: `soft_fail: false` with a committed `terraform/.checkov.baseline` (generated with checkov 3.4.14 to match the action's image). Regenerate it after intentional infra changes with `uvx --from 'checkov==3.4.14' checkov -d terraform --framework terraform --create-baseline`.
+- **Blocking Checkov.** Done: the workflow installs checkov 3.4.14 in a throwaway venv and runs it against the committed `terraform/.checkov.baseline`, so any new finding exits non-zero and fails the run. Regenerate the baseline after intentional infra changes with `uvx --from 'checkov==3.4.14' checkov -d terraform --framework terraform --create-baseline` — it rewrites `terraform/.checkov.baseline` in place (exit 1 is normal: it reports the findings it just baselined). Do **not** add `--baseline` to that command: checkov would load the existing file first and overwrite it with only the *new* findings, wiping the baseline. Keep the version pinned to 3.4.14 — the baseline records resource names exactly as that version writes them.
 - **Multi-region.** Set `is_multi_region_trail = true`, add a replica bucket with its own key, and extend the scanner to check both regions.
 
 ## Rebuild Checklist
@@ -633,7 +634,8 @@ Notes for whoever picks these up:
 - [ ] 5.2 shows the ACL attached
 - [ ] 5.3 shows `CONTAINED` and `AccessDenied`
 - [ ] 5.4 shows 8/8 → 7/8 → 8/8
-- [ ] 6.1–6.3 rehearsed
+- [ ] 5.5 CI run is green with Checkov against the committed baseline
+- [ ] 6.1–6.3 rehearsed; 6.4 failure modes read once
 - [ ] 7.1–7.6 run; final checks return empty
 
 ## Windows Notes

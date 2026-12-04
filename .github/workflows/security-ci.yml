@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main ]
 
+# Least privilege: the job only reads the repository. Nothing else is granted.
+permissions:
+  contents: read
+
 jobs:
   iac-security-scan:
     runs-on: ubuntu-latest
