@@ -10,11 +10,13 @@ jobs:
   iac-security-scan:
     runs-on: ubuntu-latest
     steps:
+      # All actions are pinned to a full commit SHA for supply-chain hygiene.
+      # Dependabot-style updates: bump the SHA when you want a newer release.
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: 1.9.8
 
@@ -25,9 +27,13 @@ jobs:
           terraform init -backend=false
           terraform validate
 
-      - name: Run Checkov IaC Security Scan
-        uses: bridgecrewio/checkov-action@v12
+      # soft_fail: false → CI is now BLOCKING. Known findings live in the
+      # committed baseline; any NEW finding fails the PR until fixed or
+      # deliberately added to the baseline.
+      - name: Run Checkov IaC Security Scan (blocking, with baseline)
+        uses: bridgecrewio/checkov-action@8c07e78c64ddc2209d8c193a4e321aad67677f8d # v12.999.0
         with:
           directory: terraform/
           framework: terraform
-          soft_fail: true
+          soft_fail: false
+          baseline: terraform/.checkov.baseline
