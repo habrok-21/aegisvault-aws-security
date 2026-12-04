@@ -71,6 +71,8 @@ flowchart TB
         KMS["KMS CMK<br/>alias/aegisvault-master-key<br/>annual rotation · Deny KeyAdmin data-plane"]
         S3["S3 audit vault<br/>versioned · SSE-KMS · TLS-only · PAB"]
         SCP["SCP guardrail template<br/>region lock · CloudTrail protection · IMDSv2"]
+        State["S3 remote state<br/>versioned · SSE · TLS-only"]
+        Lock["DynamoDB lock table<br/>one writer at a time"]
     end
 
     subgraph L2["Layer 2 — Zero-Trust Regional API"]
@@ -87,13 +89,14 @@ flowchart TB
         EB --> IRFn["Lambda: ir-responder"]
         IRFn -->|1 · attach Deny * inline| Attacker
         IRFn -->|2 · write forensic JSON| S3
+        IRFn -.->|3 · failed invocation| DLQ["SQS dead-letter queue<br/>14-day retention · SSE"]
     end
 
     subgraph L4["Layer 4 — Posture & Drift"]
         Scanner["posture_scanner.py<br/>8 live controls"] -.->|audits| L1
         Scanner -.->|audits| L2
         Scanner -.->|audits| L3
-        CI["GitHub Actions<br/>fmt · validate · Checkov"] -.->|gates PRs| L1
+        CI["GitHub Actions<br/>fmt · validate · Checkov<br/>baseline-gated"] -.->|gates PRs| L1
     end
 
     KMS -.encrypts.-> S3
@@ -105,22 +108,23 @@ flowchart TB
 
 **Request.** WAF inspects and rate limits → API Gateway proxies to Lambda → Lambda reads the signing secret from Secrets Manager → reads the order from DynamoDB → compares `order.owner_id` against the `x-user-id` header → returns `200` or `403`.
 
-**Containment.** An IAM escalation event on the monitored role matches the EventBridge pattern → the responder attaches `AegisVaultQuarantineDenyAll` (`Effect: Deny`, `Action: *`, `Resource: *`) → every live session token for that role is dead on the next call → `forensics/incidents/INC-<timestamp>.json` lands in the encrypted vault.
+**Containment.** An IAM escalation event on the monitored role matches the EventBridge pattern → the responder attaches `AegisVaultQuarantineDenyAll` (`Effect: Deny`, `Action: *`, `Resource: *`) → every live session token for that role is dead on the next call → `forensics/incidents/INC-<timestamp>.json` lands in the encrypted vault. A failed invocation lands in the SQS dead-letter queue instead of disappearing.
 
 ## Service Rationale
 
-Nine services, chosen for what they enforce rather than for novelty.
+Ten services, chosen for what they enforce rather than for novelty.
 
 | Service | Layer | What it does here | Why it is the right tool |
 |---|---|---|---|
 | AWS KMS | 1 | Customer managed key, annual rotation, explicit deny of data plane crypto for the admin role | Key policy is the only mechanism that survives a compromised admin IAM policy — deny in the key policy cannot be overridden by the caller |
-| Amazon S3 | 1, 3 | Forensic vault: SSE-KMS, versioning, TLS only policy, full public access block | Versioning plus log file validation makes tampering detectable; no compute needed to store evidence |
+| Amazon S3 | 1, 3 | Forensic vault: SSE-KMS, versioning, TLS only policy, full public access block; plus the versioned remote-state bucket | Versioning plus log file validation makes tampering detectable; no compute needed to store evidence |
 | AWS IAM | 1, 2, 3 | Three non overlapping roles plus an inline `Deny *` quarantine | Least privilege caps blast radius; an inline deny is the fastest reliable revocation available without deleting the identity |
 | AWS WAFv2 | 2 | Regional ACL, rate based rule, `block` at 100 req / 5 min / IP | Absorbs enumeration and brute force before a single Lambda invocation is billed |
 | Amazon API Gateway | 2 | `REGIONAL` `/orders` endpoint on the `prod` stage | Managed TLS and routing with no servers; regional endpoint keeps termination in country |
 | AWS Lambda | 2, 3 | Orders handler and IR responder | Millisecond containment with zero idle spend; no patching surface |
-| Amazon DynamoDB | 2 | Orders table, SSE with the CMK | Single digit ms reads, per table IAM scoping, customer controlled key |
+| Amazon DynamoDB | 2, 4 | Orders table, SSE with the CMK; plus the apply lock table | Single digit ms reads, per table IAM scoping, customer controlled key; the lock table serializes concurrent applies for free |
 | AWS Secrets Manager | 2 | Runtime signing secret, CMK encrypted | Removes secrets from code and environment variables; rotation without redeploy |
+| Amazon SQS | 3 | Dead-letter queue for failed responder invocations (14 day retention, SSE) | A failed containment must be retryable and visible, not silently dropped |
 | CloudTrail + EventBridge | 3 | Control plane audit plus pattern matching on escalation calls | Turns a log archive into a real time trigger; detection latency drops from minutes to seconds |
 
 ## Design Decisions and Trade-offs
@@ -131,6 +135,8 @@ Nine services, chosen for what they enforce rather than for novelty.
 - **Responder matches one role by substring.** Deliberate: a lab responder that quarantines anything it sees would take out its own caller. The cost is that onboarding a second role needs a code change.
 - **`force_destroy` on the vault.** Convenient for teardown; in production you would drop it and gate destroy behind a manual step.
 - **No CloudFront.** Edge optimised APIs put an AWS-managed distribution in front by default. `REGIONAL` removes it, keeps TLS in region, and makes the WAF association direct.
+- **State in S3 behind a lock table, not on a laptop.** A team shares one truth, simultaneous applies serialize instead of colliding, and versioning recovers a bad apply — the bucket survives destroy on purpose.
+- **Dead-letter queue on the responder.** EventBridge → Lambda is async: a throttled or crashing invocation would otherwise vanish. The DLQ makes every failed containment retryable and countable.
 
 ## Control Matrix
 
@@ -148,8 +154,10 @@ Nine services, chosen for what they enforce rather than for novelty.
 | 3 | Detection | EventBridge pattern on `AttachRolePolicy`, `PutRolePolicy`, `CreateAccessKey`, `CreateUser`, `ListUsers` | EventBridge |
 | 3 | Containment | Inline `Deny *`, scoped to one role ARN | IAM |
 | 3 | Evidence integrity | `enable_log_file_validation`, forensics under an encrypted prefix | CloudTrail, S3 |
+| 3 | Failure capture | `dead_letter_config` on the responder, 14-day retention, SSE | SQS |
+| 4 | Team-safe state | Versioned S3 backend + DynamoDB lock table; state survives destroy | S3, DynamoDB |
 | 4 | Drift detection | Eight controls, non-zero exit on failure | Python / Boto3 |
-| 4 | Pre merge gate | `fmt -check`, `validate`, Checkov | GitHub Actions |
+| 4 | Pre merge gate | `fmt -check`, `validate`, Checkov against a committed baseline | GitHub Actions |
 
 ## Lab Evidence
 
